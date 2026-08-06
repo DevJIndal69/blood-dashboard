@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Blood Donation Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.js"></script>
+<style>
+  :root { color-scheme: light; --bg:#f7f7fa; --card:#fff; --border:#e4e4ea; --text:#1a1a22; --muted:#6a6a76; --accent:#d1263e; --ok:#0f7a3a; --bad:#a12b2b; }
+  * { box-sizing: border-box; }
+  body { margin:0; font: 14px/1.45 -apple-system, system-ui, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  a { color: var(--accent); text-decoration: none; }
+  header { background:var(--card); border-bottom:1px solid var(--border); padding:12px 20px; display:flex; align-items:center; gap:20px; }
+  header h1 { margin:0; font-size:16px; }
+  nav a { margin-right:14px; color:var(--muted); }
+  nav a.active { color:var(--text); font-weight:600; }
+  main { padding:20px; max-width:1200px; margin:0 auto; }
+  .grid { display:grid; gap:12px; }
+  .cards { grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:8px; padding:14px; }
+  .card h3 { margin:0 0 6px; font-size:12px; color:var(--muted); text-transform:uppercase; letter-spacing:.04em; }
+  .card .n { font-size:24px; font-weight:600; }
+  table { width:100%; border-collapse:collapse; background:var(--card); }
+  th, td { padding:10px 12px; text-align:left; border-bottom:1px solid var(--border); }
+  th { font-size:12px; text-transform:uppercase; color:var(--muted); background:#fafafc; }
+  tr:hover td { background:#fafafc; }
+  .pill { display:inline-block; padding:2px 8px; border-radius:99px; font-size:12px; font-weight:500; }
+  .pill.ok { background:#e6f4ec; color:var(--ok); }
+  .pill.bad { background:#fce7e7; color:var(--bad); }
+  input, select, button { font: inherit; padding:8px 10px; border:1px solid var(--border); border-radius:6px; background:#fff; }
+  button { cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.danger  { background:#fff; color:var(--bad); border-color:var(--bad); }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  .toolbar { margin-bottom:12px; }
+  .muted { color:var(--muted); }
+  .modal-bg { position:fixed; inset:0; background:rgba(0,0,0,.4); display:flex; align-items:center; justify-content:center; z-index:10; }
+  .modal { background:#fff; border-radius:10px; padding:20px; min-width:320px; max-width:480px; }
+  .hidden { display:none !important; }
+  .center { display:flex; align-items:center; justify-content:center; min-height:80vh; }
+  form.stack > * + * { margin-top:10px; }
+  form.stack label { display:block; font-size:12px; color:var(--muted); margin-bottom:4px; }
+  form.stack input, form.stack select { width:100%; }
+  canvas { max-height:340px; }
+</style>
+</head>
+<body>
+<header id="hdr" class="hidden">
+  <h1>🩸 Blood Dashboard</h1>
+  <nav>
+    <a href="#/dashboard" data-nav>Dashboard</a>
+    <a href="#/members" data-nav>Members</a>
+    <a href="#/history" data-nav>History</a>
+  </nav>
+  <span style="flex:1"></span>
+  <button id="logout">Logout</button>
+</header>
+<main id="app"></main>
+
+<script>
+const $ = (s, el=document) => el.querySelector(s);
+const el = (html) => { const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstChild; };
+const fmtDate = (d) => d ? new Date(d).toISOString().slice(0,10) : '';
+const monthNames = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, ...opts });
+  if (r.status === 401) { location.hash = '#/login'; render(); throw new Error('unauth'); }
+  if (!r.ok) throw new Error((await r.json()).error || r.statusText);
+  return r.json();
+}
+
+// ---------- routes ----------
+const routes = {
+  '/login': renderLogin,
+  '/dashboard': renderDashboard,
+  '/members': renderMembers,
+  '/history': renderHistory,
+};
+
+async function render() {
+  const hash = location.hash.replace(/^#/, '') || '/dashboard';
+  const [_, top, id] = hash.split('/');   // '', 'members', ':id'
+  document.querySelectorAll('[data-nav]').forEach(a => a.classList.toggle('active', a.getAttribute('href') === '#/' + top));
+  if (top === 'member' && id) return renderMemberDetail(id);
+  const fn = routes['/' + top] || renderDashboard;
+  await fn();
+}
+
+window.addEventListener('hashchange', render);
+window.addEventListener('load', async () => {
+  const me = await fetch('/api/me').then(r => r.json()).catch(() => ({ user: null }));
+  $('#hdr').classList.toggle('hidden', !me.user);
+  if (!me.user) location.hash = '#/login';
+  render();
+});
+$('#logout').onclick = async () => { await api('/api/logout', { method: 'POST' }); location.hash = '#/login'; location.reload(); };
+
+// ---------- login ----------
+function renderLogin() {
+  $('#hdr').classList.add('hidden');
+  $('#app').innerHTML = `
+    <div class="center">
+      <form class="card stack" id="loginForm" style="min-width:320px">
+        <h2 style="margin:0 0 4px">Sign in</h2>
+        <div><label>Username</label><input name="user" required autofocus></div>
+        <div><label>Password</label><input name="pass" type="password" required></div>
+        <button class="primary" type="submit">Sign in</button>
+        <div id="err" style="color:var(--bad); font-size:12px"></div>
+      </form>
+    </div>`;
+  $('#loginForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/api/login', { method: 'POST', body: JSON.stringify({ user: fd.get('user'), pass: fd.get('pass') }) });
+      location.hash = '#/dashboard'; location.reload();
+    } catch (err) { $('#err').textContent = err.message; }
+  };
+}
+
+// ---------- dashboard ----------
+async function renderDashboard() {
+  $('#hdr').classList.remove('hidden');
+  const year = new Date().getFullYear();
+  const stats = await api(`/api/stats?year=${year}`);
+  const eligibleNow = (await api('/api/members?filter=eligible')).length;
+  const app = $('#app');
+  app.innerHTML = `
+    <h2 style="margin:0 0 12px">Dashboard · ${year}</h2>
+    <div class="grid cards">
+      <div class="card"><h3>Members</h3><div class="n">${stats.totalMembers}</div></div>
+      <div class="card"><h3>All-time donations</h3><div class="n">${stats.totalDonations}</div></div>
+      <div class="card"><h3>Donations ${year}</h3><div class="n">${stats.monthly.reduce((a,m)=>a+m.count,0)}</div></div>
+      <div class="card"><h3>Eligible today</h3><div class="n">${eligibleNow}</div></div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <h3 style="margin:0 0 8px">Monthly donations · ${year}</h3>
+      <canvas id="chart"></canvas>
+    </div>`;
+  new Chart($('#chart'), {
+    type: 'bar',
+    data: { labels: monthNames, datasets: [{ label: 'Donations', data: stats.monthly.map(m => m.count), backgroundColor: '#d1263e' }] },
+    options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } },
+  });
+}
+
+// ---------- members list ----------
+async function renderMembers() {
+  $('#hdr').classList.remove('hidden');
+  const params = new URLSearchParams(location.hash.split('?')[1] || '');
+  const filter = params.get('filter') || 'all';
+  const search = params.get('search') || '';
+  const app = $('#app');
+  app.innerHTML = `
+    <h2 style="margin:0 0 12px">Members</h2>
+    <div class="row toolbar">
+      <select id="fFilter">
+        <option value="all"${filter==='all'?' selected':''}>All</option>
+        <option value="eligible"${filter==='eligible'?' selected':''}>Eligible to donate</option>
+        <option value="ineligible"${filter==='ineligible'?' selected':''}>Cooling off</option>
+      </select>
+      <input id="fSearch" placeholder="Search name or phone" value="${search}" style="min-width:220px">
+      <span class="muted" id="count"></span>
+    </div>
+    <table>
+      <thead><tr><th>Name</th><th>Age</th><th>Gender</th><th>Blood group</th><th>Donations</th><th>Last donated</th><th>Status</th><th></th></tr></thead>
+      <tbody id="rows"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
+    </table>`;
+  const load = async () => {
+    const list = await api(`/api/members?filter=${$('#fFilter').value}&search=${encodeURIComponent($('#fSearch').value)}`);
+    $('#count').textContent = `${list.length} member${list.length===1?'':'s'}`;
+    $('#rows').innerHTML = list.map(m => `
+      <tr>
+        <td><a href="#/member/${m._id}">${m.name || '(unnamed)'}</a></td>
+        <td>${m.age ?? '—'}</td>
+        <td>${m.gender || '—'}</td>
+        <td>${m.bloodGroup || '—'}</td>
+        <td>${m.donationCount}</td>
+        <td>${fmtDate(m.lastDonatedAt) || '—'}</td>
+        <td>${m.isEligible ? '<span class="pill ok">Eligible</span>' : `<span class="pill bad">Wait · ${fmtDate(m.nextEligibleAt)}</span>`}</td>
+        <td><button data-donate="${m._id}" ${m.isEligible?'':'disabled title="Not yet eligible"'}>Mark donated</button></td>
+      </tr>`).join('') || `<tr><td colspan="8" class="muted">No members match.</td></tr>`;
+    $('#rows').querySelectorAll('[data-donate]').forEach(b => b.onclick = () => openDonateModal(b.dataset.donate, load));
+  };
+  $('#fFilter').onchange = () => { updateHash({ filter: $('#fFilter').value }); load(); };
+  let t; $('#fSearch').oninput = () => { clearTimeout(t); t = setTimeout(() => { updateHash({ search: $('#fSearch').value }); load(); }, 250); };
+  load();
+}
+function updateHash(patch) {
+  const [base, qs] = location.hash.split('?');
+  const p = new URLSearchParams(qs || '');
+  for (const [k, v] of Object.entries(patch)) v ? p.set(k, v) : p.delete(k);
+  history.replaceState(null, '', `${base}${p.toString() ? '?' + p : ''}`);
+}
+
+// ---------- member detail ----------
+async function renderMemberDetail(id) {
+  $('#hdr').classList.remove('hidden');
+  const m = await api(`/api/members/${id}`);
+  const app = $('#app');
+  app.innerHTML = `
+    <a href="#/members">← Back to members</a>
+    <div class="card" style="margin-top:10px">
+      <h2 style="margin:0">${m.name || '(unnamed)'}</h2>
+      <div class="muted">${m.gender || '—'} · Age ${m.age ?? '—'} · Blood ${m.bloodGroup || '—'} · Phone ${m.mobile || m.phone || '—'}</div>
+      <div style="margin-top:8px">
+        ${m.isEligible ? '<span class="pill ok">Eligible now</span>' : `<span class="pill bad">Next eligible: ${fmtDate(m.nextEligibleAt)}</span>`}
+        <span class="muted"> · ${m.donationCount} donation${m.donationCount===1?'':'s'} total</span>
+      </div>
+      <div style="margin-top:12px">
+        <button class="primary" id="addDonation" ${m.isEligible?'':'disabled title="Not yet eligible; edit an existing entry if you need to correct a date."'}>Mark donated today</button>
+      </div>
+    </div>
+    <h3 style="margin-top:20px">Donation history</h3>
+    <table>
+      <thead><tr><th>Date</th><th>Notes</th><th></th></tr></thead>
+      <tbody>
+        ${m.history.map(h => `
+          <tr data-h="${h._id}">
+            <td><input type="date" value="${fmtDate(h.donatedAt)}" data-field="donatedAt"></td>
+            <td><input type="text" value="${(h.notes || '').replace(/"/g,'&quot;')}" data-field="notes" placeholder="(optional)"></td>
+            <td class="row">
+              <button data-save="${h._id}">Save</button>
+              <button class="danger" data-del="${h._id}">Delete</button>
+            </td>
+          </tr>`).join('') || `<tr><td colspan="3" class="muted">No donations yet.</td></tr>`}
+      </tbody>
+    </table>`;
+
+  $('#addDonation').onclick = () => openDonateModal(id, () => renderMemberDetail(id));
+  app.querySelectorAll('[data-save]').forEach(b => b.onclick = async () => {
+    const tr = b.closest('tr');
+    const body = { donatedAt: tr.querySelector('[data-field="donatedAt"]').value, notes: tr.querySelector('[data-field="notes"]').value };
+    await api(`/api/donations/${b.dataset.save}`, { method: 'PATCH', body: JSON.stringify(body) });
+    renderMemberDetail(id);
+  });
+  app.querySelectorAll('[data-del]').forEach(b => b.onclick = async () => {
+    if (!confirm('Delete this donation record?')) return;
+    await api(`/api/donations/${b.dataset.del}`, { method: 'DELETE' });
+    renderMemberDetail(id);
+  });
+}
+
+// ---------- donate modal ----------
+function openDonateModal(memberId, onDone) {
+  const bg = el(`
+    <div class="modal-bg">
+      <form class="modal stack" id="dForm">
+        <h3 style="margin:0">Record donation</h3>
+        <div><label>Date</label><input type="date" name="donatedAt" value="${fmtDate(new Date())}" required></div>
+        <div><label>Notes (optional)</label><input type="text" name="notes" maxlength="500"></div>
+        <div class="row" style="justify-content:flex-end">
+          <button type="button" id="dCancel">Cancel</button>
+          <button class="primary" type="submit">Save</button>
+        </div>
+      </form>
+    </div>`);
+  document.body.appendChild(bg);
+  bg.querySelector('#dCancel').onclick = () => bg.remove();
+  bg.querySelector('#dForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await api('/api/donations', { method: 'POST', body: JSON.stringify({ memberId, donatedAt: fd.get('donatedAt'), notes: fd.get('notes') }) });
+    bg.remove(); onDone && onDone();
+  };
+}
+
+// ---------- history ----------
+async function renderHistory() {
+  $('#hdr').classList.remove('hidden');
+  const stats = await api('/api/stats');
+  const currentYear = new Date().getFullYear();
+  const old = stats.yearly.filter(y => y.year < currentYear);
+  const app = $('#app');
+  app.innerHTML = `
+    <h2 style="margin:0 0 12px">Historical data</h2>
+    <div class="card">
+      <h3 style="margin:0 0 8px">Donations per year (previous years)</h3>
+      ${old.length === 0 ? '<div class="muted">No previous-year data yet.</div>' : `
+        <table>
+          <thead><tr><th>Year</th><th>Donations</th><th></th></tr></thead>
+          <tbody>${old.map(y => `<tr><td>${y.year}</td><td>${y.count}</td><td><button data-year="${y.year}">View monthly</button></td></tr>`).join('')}</tbody>
+        </table>
+        <canvas id="yChart" style="margin-top:16px"></canvas>`}
+    </div>
+    <div id="yearDetail" style="margin-top:12px"></div>`;
+  if (old.length) {
+    new Chart($('#yChart'), {
+      type: 'bar',
+      data: { labels: old.map(y => y.year).reverse(), datasets: [{ label: 'Donations', data: old.map(y => y.count).reverse(), backgroundColor: '#6a6a76' }] },
+      options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } },
+    });
+    app.querySelectorAll('[data-year]').forEach(b => b.onclick = async () => {
+      const y = Number(b.dataset.year);
+      const s = await api(`/api/stats?year=${y}`);
+      $('#yearDetail').innerHTML = `
+        <div class="card"><h3 style="margin:0 0 8px">${y} · monthly</h3><canvas id="mChart"></canvas></div>`;
+      new Chart($('#mChart'), {
+        type: 'bar',
+        data: { labels: monthNames, datasets: [{ label: 'Donations', data: s.monthly.map(m => m.count), backgroundColor: '#d1263e' }] },
+        options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } },
+      });
+    });
+  }
+}
+</script>
+</body>
+</html>
