@@ -208,7 +208,11 @@ app.get('/api/health', async (req, res) => {
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 app.use(express.static(path.join(__dirname, 'public')));
 
-app.listen(PORT, () => console.log(`blood-dashboard on http://localhost:${PORT}`));
+// ponytail: Vercel wraps the app via api/index.js; only listen when run directly
+if (!process.env.VERCEL) {
+  app.listen(PORT, () => console.log(`blood-dashboard on http://localhost:${PORT}`));
+}
+export default app;
 
 // exported for the tiny self-check in test.js
 export { ageFromDob, nextEligibleAt, isEligible };
