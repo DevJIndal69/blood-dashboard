@@ -83,7 +83,7 @@ app.get('/api/me', (req, res) => res.json({ user: req.signedCookies.auth === 'ok
 async function attachDonationStats(members) {
   const ids = members.map(m => m._id);
   const agg = await donations.aggregate([
-    { $match: { memberId: { $in: ids } } },
+    { $match: { memberId: { $in: ids }, skipped: { $ne: true } } },
     { $sort: { donatedAt: -1 } },
     { $group: { _id: '$memberId', count: { $sum: 1 }, last: { $first: '$donatedAt' } } },
   ]).toArray();
@@ -140,10 +140,12 @@ app.post('/api/donations', requireAuth, async (req, res) => {
   let mId; try { mId = new ObjectId(memberId); } catch { return res.status(400).json({ error: 'bad memberId' }); }
   const exists = await camp.findOne({ _id: mId }, { projection: { _id: 1 } });
   if (!exists) return res.status(404).json({ error: 'member not found' });
+  const { skipped = false } = req.body || {};
   const doc = {
     memberId: mId,
     donatedAt: donatedAt ? new Date(donatedAt) : new Date(),
     notes: String(notes).slice(0, 500),
+    skipped: !!skipped,   // ponytail: true = marked ineligible/skipped, excluded from donation counts
     createdAt: new Date(),
     updatedAt: new Date(),
   };

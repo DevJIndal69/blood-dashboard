@@ -167,8 +167,10 @@ async function renderMembers() {
       <thead><tr><th>Name</th><th>Age</th><th>Gender</th><th>Blood group</th><th>Donations</th><th>Last donated</th><th>Status</th><th></th></tr></thead>
       <tbody id="rows"><tr><td colspan="8" class="muted">Loading…</td></tr></tbody>
     </table>`;
+  let autoRefresh;
   const load = async () => {
     const list = await api(`/api/members?filter=${$('#fFilter').value}&search=${encodeURIComponent($('#fSearch').value)}`);
+    if (!$('#rows')) return; // navigated away
     $('#count').textContent = `${list.length} member${list.length===1?'':'s'}`;
     $('#rows').innerHTML = list.map(m => `
       <tr>
@@ -179,13 +181,19 @@ async function renderMembers() {
         <td>${m.donationCount}</td>
         <td>${fmtDate(m.lastDonatedAt) || '—'}</td>
         <td>${m.isEligible ? '<span class="pill ok">Eligible</span>' : `<span class="pill bad">Wait · ${fmtDate(m.nextEligibleAt)}</span>`}</td>
-        <td><button data-donate="${m._id}" ${m.isEligible?'':'disabled title="Not yet eligible"'}>Mark donated</button></td>
+        <td class="row">
+          <button data-donate="${m._id}" ${m.isEligible?'':'disabled title="Not yet eligible"'}>Mark donated</button>
+          <button data-skip="${m._id}" class="danger">Mark ineligible</button>
+        </td>
       </tr>`).join('') || `<tr><td colspan="8" class="muted">No members match.</td></tr>`;
     $('#rows').querySelectorAll('[data-donate]').forEach(b => b.onclick = () => openDonateModal(b.dataset.donate, load));
+    $('#rows').querySelectorAll('[data-skip]').forEach(b => b.onclick = () => openSkipModal(b.dataset.skip, load));
   };
   $('#fFilter').onchange = () => { updateHash({ filter: $('#fFilter').value }); load(); };
   let t; $('#fSearch').oninput = () => { clearTimeout(t); t = setTimeout(() => { updateHash({ search: $('#fSearch').value }); load(); }, 250); };
   load();
+  // ponytail: poll every 30s; clears itself when the table leaves the DOM
+  autoRefresh = setInterval(() => { if ($('#rows')) load(); else clearInterval(autoRefresh); }, 30000);
 }
 function updateHash(patch) {
   const [base, qs] = location.hash.split('?');
@@ -214,17 +222,18 @@ async function renderMemberDetail(id) {
     </div>
     <h3 style="margin-top:20px">Donation history</h3>
     <table>
-      <thead><tr><th>Date</th><th>Notes</th><th></th></tr></thead>
+      <thead><tr><th>Date</th><th>Type</th><th>Notes</th><th></th></tr></thead>
       <tbody>
         ${m.history.map(h => `
           <tr data-h="${h._id}">
             <td><input type="date" value="${fmtDate(h.donatedAt)}" data-field="donatedAt"></td>
+            <td>${h.skipped ? '<span class="pill bad">Ineligible</span>' : '<span class="pill ok">Donated</span>'}</td>
             <td><input type="text" value="${(h.notes || '').replace(/"/g,'&quot;')}" data-field="notes" placeholder="(optional)"></td>
             <td class="row">
               <button data-save="${h._id}">Save</button>
               <button class="danger" data-del="${h._id}">Delete</button>
             </td>
-          </tr>`).join('') || `<tr><td colspan="3" class="muted">No donations yet.</td></tr>`}
+          </tr>`).join('') || `<tr><td colspan="4" class="muted">No history yet.</td></tr>`}
       </tbody>
     </table>`;
 
@@ -240,6 +249,30 @@ async function renderMemberDetail(id) {
     await api(`/api/donations/${b.dataset.del}`, { method: 'DELETE' });
     renderMemberDetail(id);
   });
+}
+
+// ---------- skip modal (mark ineligible) ----------
+function openSkipModal(memberId, onDone) {
+  const bg = el(`
+    <div class="modal-bg">
+      <form class="modal stack" id="sForm">
+        <h3 style="margin:0">Mark as ineligible / not donated</h3>
+        <div><label>Reason / note</label><input type="text" name="notes" maxlength="500" placeholder="e.g. low haemoglobin, sick, declined" required autofocus></div>
+        <div><label>Date</label><input type="date" name="donatedAt" value="${fmtDate(new Date())}"></div>
+        <div class="row" style="justify-content:flex-end">
+          <button type="button" id="sCancel">Cancel</button>
+          <button class="danger" type="submit">Save</button>
+        </div>
+      </form>
+    </div>`);
+  document.body.appendChild(bg);
+  bg.querySelector('#sCancel').onclick = () => bg.remove();
+  bg.querySelector('#sForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    await api('/api/donations', { method: 'POST', body: JSON.stringify({ memberId, donatedAt: fd.get('donatedAt'), notes: fd.get('notes'), skipped: true }) });
+    bg.remove(); onDone && onDone();
+  };
 }
 
 // ---------- donate modal ----------
