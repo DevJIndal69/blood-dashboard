@@ -169,6 +169,24 @@ app.delete('/api/donations/:id', requireAuth, async (req, res) => {
   res.json({ ok: r.deletedCount === 1 });
 });
 
+// ---------- donors by month ----------
+app.get('/api/donations/monthly', requireAuth, async (req, res) => {
+  const now = new Date();
+  const year  = Number(req.query.year)  || now.getFullYear();
+  const month = Number(req.query.month) || (now.getMonth() + 1);
+  const start = new Date(year, month - 1, 1);
+  const end   = new Date(year, month, 1);
+
+  const rows = await donations.aggregate([
+    { $match: { donatedAt: { $gte: start, $lt: end }, skipped: { $ne: true } } },
+    { $lookup: { from: process.env.BLOODCAMP_MEMBERS || 'donors', localField: 'memberId', foreignField: '_id', as: 'member' } },
+    { $unwind: { path: '$member', preserveNullAndEmptyArrays: true } },
+    { $project: { donatedAt: 1, notes: 1, 'member.name': 1, 'member.bloodGroup': 1, 'member.gender': 1, 'member._id': 1 } },
+    { $sort: { donatedAt: 1 } },
+  ]).toArray();
+  res.json(rows);
+});
+
 // ---------- stats ----------
 app.get('/api/stats', requireAuth, async (req, res) => {
   const now = new Date();

@@ -122,7 +122,8 @@ function renderLogin() {
 // ---------- dashboard ----------
 async function renderDashboard() {
   $('#hdr').classList.remove('hidden');
-  const year = new Date().getFullYear();
+  const now = new Date();
+  const year = now.getFullYear();
   const stats = await api(`/api/stats?year=${year}`);
   const eligibleNow = (await api('/api/members?filter=eligible')).length;
   const app = $('#app');
@@ -135,14 +136,51 @@ async function renderDashboard() {
       <div class="card"><h3>Eligible today</h3><div class="n">${eligibleNow}</div></div>
     </div>
     <div class="card" style="margin-top:12px">
-      <h3 style="margin:0 0 8px">Monthly donations · ${year}</h3>
+      <h3 style="margin:0 0 8px">Monthly donations · ${year} <span class="muted" style="font-weight:400;font-size:12px">(click a bar to see donors)</span></h3>
       <canvas id="chart"></canvas>
-    </div>`;
-  new Chart($('#chart'), {
+    </div>
+    <div id="monthDetail" style="margin-top:12px"></div>`;
+
+  const chart = new Chart($('#chart'), {
     type: 'bar',
     data: { labels: monthNames, datasets: [{ label: 'Donations', data: stats.monthly.map(m => m.count), backgroundColor: '#d1263e' }] },
-    options: { responsive: true, maintainAspectRatio: false, scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } } },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } },
+      onClick: async (_, els) => {
+        if (!els.length) return;
+        const month = els[0].index + 1;
+        await showMonthDonors(year, month);
+      },
+    },
   });
+
+  // auto-show current month on load
+  await showMonthDonors(year, now.getMonth() + 1);
+}
+
+async function showMonthDonors(year, month) {
+  const donors = await api(`/api/donations/monthly?year=${year}&month=${month}`);
+  const box = $('#monthDetail');
+  if (!box) return;
+  box.innerHTML = `
+    <div class="card">
+      <h3 style="margin:0 0 8px">${monthNames[month-1]} ${year} — ${donors.length} donation${donors.length===1?'':'s'}</h3>
+      ${donors.length === 0
+        ? '<div class="muted">No donations this month.</div>'
+        : `<table>
+            <thead><tr><th>Name</th><th>Blood group</th><th>Gender</th><th>Date</th><th>Notes</th></tr></thead>
+            <tbody>${donors.map(d => `
+              <tr>
+                <td><a href="#/member/${d.member?._id}">${d.member?.name || '(unknown)'}</a></td>
+                <td>${d.member?.bloodGroup || '—'}</td>
+                <td>${d.member?.gender || '—'}</td>
+                <td>${fmtDate(d.donatedAt)}</td>
+                <td>${d.notes || '—'}</td>
+              </tr>`).join('')}
+            </tbody>
+           </table>`}
+    </div>`;
 }
 
 // ---------- members list ----------
