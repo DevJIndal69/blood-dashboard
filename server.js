@@ -177,14 +177,25 @@ app.get('/api/donations/monthly', requireAuth, async (req, res) => {
   const start = new Date(year, month - 1, 1);
   const end   = new Date(year, month, 1);
 
-  const rows = await donations.aggregate([
-    { $match: { donatedAt: { $gte: start, $lt: end }, skipped: { $ne: true } } },
-    { $lookup: { from: process.env.BLOODCAMP_MEMBERS || 'donors', localField: 'memberId', foreignField: '_id', as: 'member' } },
-    { $unwind: { path: '$member', preserveNullAndEmptyArrays: true } },
-    { $project: { donatedAt: 1, notes: 1, 'member.name': 1, 'member.bloodGroup': 1, 'member.gender': 1, 'member._id': 1 } },
-    { $sort: { donatedAt: 1 } },
-  ]).toArray();
-  res.json(rows);
+  // ponytail: $lookup can't cross databases; fetch members separately
+  const rows = await donations.find(
+    { donatedAt: { $gte: start, $lt: end }, skipped: { $ne: true } },
+    { sort: { donatedAt: 1 } }
+  ).toArray();
+
+  const memberIds = [...new Set(rows.map(r => String(r.memberId)))];
+  const memberDocs = await camp.find(
+    { _id: { $in: memberIds.map(id => { try { return new ObjectId(id); } catch { return id; } }) } },
+    { projection: { name: 1, bloodGroup: 1, gender: 1 } }
+  ).toArray();
+  const byId = new Map(memberDocs.map(m => [String(m._id), m]));
+
+  res.json(rows.map(r => ({
+    _id: r._id,
+    donatedAt: r.donatedAt,
+    notes: r.notes,
+    member: byId.get(String(r.memberId)) || null,
+  })));
 });
 
 // ---------- stats ----------
