@@ -179,7 +179,7 @@ app.get('/api/donations/monthly', requireAuth, async (req, res) => {
 
   // ponytail: $lookup can't cross databases; fetch members separately
   const rows = await donations.find(
-    { donatedAt: { $gte: start, $lt: end }, skipped: { $ne: true } },
+    { donatedAt: { $gte: start, $lt: end } },   // ponytail: include skipped so list shows all records
     { sort: { donatedAt: 1 } }
   ).toArray();
 
@@ -194,6 +194,7 @@ app.get('/api/donations/monthly', requireAuth, async (req, res) => {
     _id: r._id,
     donatedAt: r.donatedAt,
     notes: r.notes,
+    skipped: !!r.skipped,
     member: byId.get(String(r.memberId)) || null,
   })));
 });
@@ -206,10 +207,18 @@ app.get('/api/stats', requireAuth, async (req, res) => {
 
   const monthlyAgg = await donations.aggregate([
     { $match: { donatedAt: { $gte: start, $lt: end } } },
-    { $group: { _id: { $month: '$donatedAt' }, count: { $sum: 1 } } },
+    { $group: {
+      _id: { $month: '$donatedAt' },
+      donated: { $sum: { $cond: [{ $ne: ['$skipped', true] }, 1, 0] } },
+      skipped: { $sum: { $cond: [{ $eq: ['$skipped', true] }, 1, 0] } },
+    }},
   ]).toArray();
-  const monthly = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, count: 0 }));
-  monthlyAgg.forEach(m => { monthly[m._id - 1].count = m.count; });
+  const monthly = Array.from({ length: 12 }, (_, i) => ({ month: i + 1, donated: 0, skipped: 0, count: 0 }));
+  monthlyAgg.forEach(m => {
+    monthly[m._id - 1].donated = m.donated;
+    monthly[m._id - 1].skipped = m.skipped;
+    monthly[m._id - 1].count = m.donated + m.skipped;
+  });
 
   const yearlyAgg = await donations.aggregate([
     { $group: { _id: { $year: '$donatedAt' }, count: { $sum: 1 } } },

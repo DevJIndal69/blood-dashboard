@@ -132,7 +132,7 @@ async function renderDashboard() {
     <div class="grid cards">
       <div class="card"><h3>Members</h3><div class="n">${stats.totalMembers}</div></div>
       <div class="card"><h3>All-time donations</h3><div class="n">${stats.totalDonations}</div></div>
-      <div class="card"><h3>Donations ${year}</h3><div class="n">${stats.monthly.reduce((a,m)=>a+m.count,0)}</div></div>
+      <div class="card"><h3>Donations ${year}</h3><div class="n">${stats.monthly.reduce((a,m)=>a+m.donated,0)}</div></div>
       <div class="card"><h3>Eligible today</h3><div class="n">${eligibleNow}</div></div>
     </div>
     <div class="card" style="margin-top:12px">
@@ -143,10 +143,16 @@ async function renderDashboard() {
 
   const chart = new Chart($('#chart'), {
     type: 'bar',
-    data: { labels: monthNames, datasets: [{ label: 'Donations', data: stats.monthly.map(m => m.count), backgroundColor: '#d1263e' }] },
+    data: {
+      labels: monthNames,
+      datasets: [
+        { label: 'Donated',    data: stats.monthly.map(m => m.donated), backgroundColor: '#d1263e', stack: 's' },
+        { label: 'Ineligible', data: stats.monthly.map(m => m.skipped), backgroundColor: '#f0a030', stack: 's' },
+      ],
+    },
     options: {
       responsive: true, maintainAspectRatio: false,
-      scales: { y: { beginAtZero: true, ticks: { stepSize: 1 } } },
+      scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true, ticks: { stepSize: 1 } } },
       onClick: async (_, els) => {
         if (!els.length) return;
         const month = els[0].index + 1;
@@ -169,12 +175,13 @@ async function showMonthDonors(year, month) {
       ${donors.length === 0
         ? '<div class="muted">No donations this month.</div>'
         : `<table>
-            <thead><tr><th>Name</th><th>Blood group</th><th>Gender</th><th>Date</th><th>Notes</th></tr></thead>
+            <thead><tr><th>Name</th><th>Blood group</th><th>Gender</th><th>Type</th><th>Date</th><th>Notes</th></tr></thead>
             <tbody>${donors.map(d => `
               <tr>
                 <td><a href="#/member/${d.member?._id}">${d.member?.name || '(unknown)'}</a></td>
                 <td>${d.member?.bloodGroup || '—'}</td>
                 <td>${d.member?.gender || '—'}</td>
+                <td>${d.skipped ? '<span class="pill bad">Ineligible</span>' : '<span class="pill ok">Donated</span>'}</td>
                 <td>${fmtDate(d.donatedAt)}</td>
                 <td>${d.notes || '—'}</td>
               </tr>`).join('')}
