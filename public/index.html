@@ -221,7 +221,7 @@ async function renderMembers() {
         <td>${m.isEligible ? '<span class="pill ok">Eligible</span>' : `<span class="pill bad">Wait · ${fmtDate(m.nextEligibleAt)}</span>`}</td>
         <td class="row">
           <button data-donate="${m._id}" ${m.isEligible?'':'disabled title="Not yet eligible"'}>Mark donated</button>
-          <button data-skip="${m._id}" class="danger">Mark ineligible</button>
+          <button data-skip="${m._id}" class="danger" ${m.isEligible?'':'disabled title="Already in cooling-off period"'}>Mark ineligible</button>
         </td>
       </tr>`).join('') || `<tr><td colspan="8" class="muted">No members match.</td></tr>`;
     $('#rows').querySelectorAll('[data-donate]').forEach(b => b.onclick = () => openDonateModal(b.dataset.donate, load));
